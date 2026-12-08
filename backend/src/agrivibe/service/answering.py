@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 
 from agrivibe.agents.fieldoracle import CitedAnswer
 from agrivibe.core.tracing import run_config
+from agrivibe.db.vectorstore import source_fields
 from agrivibe.models.ask import AnswerSentence, AskResponse
 from agrivibe.models.knowledge import Source
 
@@ -63,15 +64,7 @@ def search_queries(messages: list[BaseMessage]) -> list[str]:
 
 def to_source(doc: Document) -> Source:
     """Converts a retrieved chunk to the `Source` shape the API returns."""
-    meta = doc.metadata
-    return Source(
-        id=doc.id or "",
-        source=meta["source"],
-        page=meta["page"],
-        category=meta["category"],
-        text=doc.page_content,
-        rerank_score=meta.get("rerank_score"),
-    )
+    return Source(**source_fields(doc))
 
 
 class AnswerService:

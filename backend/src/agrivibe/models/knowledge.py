@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, Field
 
-from agrivibe.db.vectorstore import Category
+from agrivibe.db.vectorstore import Category, Status
 
 
 class IndexResponse(BaseModel):
@@ -11,6 +11,8 @@ class IndexResponse(BaseModel):
     doc_id: str
     filename: str
     category: Category
+    status: Status
+    effective_from: str = Field(description="The date the document took effect, as YYYY-MM-DD.")
     pages: int
     chunks: int
 
@@ -20,6 +22,10 @@ class SearchRequest(BaseModel):
 
     query: str = Field(min_length=1)
     category: Category | None = None
+    status: Status | None = Field(
+        default="current",
+        description="Which documents to search: current (the default), old, or null for both.",
+    )
     k: int = Field(default=4, ge=1, le=20)
     rerank: bool = Field(
         default=True, description="Re-score the vector hits with the cross-encoder. False keeps vector order."
@@ -34,6 +40,9 @@ class Source(BaseModel):
     page: int
     category: Category
     text: str
+    doc_id: str = Field(default="", description="The document this chunk belongs to. The chunk id starts with it.")
+    status: Status = Field(default="current", description="current, or old when a newer document replaced it.")
+    effective_from: str = Field(default="", description="The date the document took effect, YYYY-MM-DD.")
     rerank_score: float | None = Field(
         default=None, description="The cross-encoder's score for this chunk. None when reranking is off."
     )

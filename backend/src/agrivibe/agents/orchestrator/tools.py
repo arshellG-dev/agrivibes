@@ -15,6 +15,7 @@ from langgraph.types import Command
 
 from agrivibe.agents.fieldsat import FieldContext
 from agrivibe.agents.orchestrator.memory import AgriVibeState, FarmerContext, Finding, Requirements
+from agrivibe.service.answering import current_turn, retrieved_chunks, to_source
 
 logger = logging.getLogger(__name__)
 
@@ -154,9 +155,17 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
             # Each sentence followed by the passages it cites, and every cited id once, in order.
             text = " ".join(f"{s.sentence} [{', '.join(s.citations)}]" for s in answer.sentences)
             citations = list(dict.fromkeys(c for s in answer.sentences for c in s.citations))
+            chunks = retrieved_chunks(current_turn(result["messages"]))
+            sources = [to_source(chunks[c]) for c in citations if c in chunks] if answer.found else []
+            # Name each cited document, its status and its date in the text itself, so the reply can show them.
+            labels = "; ".join(
+                f"[{s.id}] {s.source} ({s.status}, effective {s.effective_from or 'undated'})" for s in sources
+            )
             finding = Finding(
-                summary=text if answer.found and text else "The knowledge base does not cover this.",
+                summary=f"{text} Sources: {labels}." if answer.found and text and labels
+                else text if answer.found and text else "The knowledge base does not cover this.",
                 data={"found": answer.found, "citations": citations},
+                sources=[s.model_dump() for s in sources],
             )
         except Exception as error:
             logger.exception("%s failed", knowledge_agent.name)

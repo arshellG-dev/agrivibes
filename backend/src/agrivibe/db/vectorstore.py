@@ -12,6 +12,8 @@ from agrivibe.core.reranker import Reranker, rerank
 # The three document classes FieldOracle serves. Every chunk stores one of these
 # in its metadata, so a search can be limited to a single class.
 Category = Literal["cultivation_guide", "policy", "farm_record"]
+# Case 6: a document is current until a newer one replaces it, and then it is old. Search uses current by default.
+Status = Literal["current", "old"]
 
 
 def create_vector_store(settings: Settings) -> PineconeVectorStore:
@@ -43,12 +45,32 @@ def create_vector_store(settings: Settings) -> PineconeVectorStore:
     return PineconeVectorStore(index=pc.Index(settings.pinecone_index), embedding=embeddings)
 
 
+def source_fields(doc: Document) -> dict:
+    """The fields of a retrieved chunk that the API returns: where it came from, its status and its date.
+
+    Chunks indexed before Case 6 have no status or date. They read as current with an empty date.
+    """
+    meta = doc.metadata
+    return {
+        "id": doc.id or "",
+        "doc_id": meta.get("doc_id", ""),
+        "source": meta["source"],
+        "page": meta["page"],
+        "category": meta["category"],
+        "status": meta.get("status", "current"),
+        "effective_from": meta.get("effective_from", ""),
+        "text": doc.page_content,
+        "rerank_score": meta.get("rerank_score"),
+    }
+
+
 def search_chunks(
     vector_store: VectorStore,
     query: str,
     k: int,
     category: Category | None = None,
     reranker: Reranker | None = None,
+    status: Status | None = "current",
 ) -> list[tuple[Document, float]]:
     """Returns the chunks closest to a query.
 
@@ -63,11 +85,13 @@ def search_chunks(
         category: If set, only chunks tagged with this category are searched.
         reranker: If set, re-scores the shortlist. Each returned chunk then
             carries a `rerank_score` in its metadata.
+        status: Only search documents with this status. Current by default, so an old document never
+            answers a question about today. None searches both.
 
     Returns:
         Up to k (document, similarity score) pairs, best match first.
     """
-    search_filter = {"category": category} if category else None
+    search_filter = {key: value for key, value in {"category": category, "status": status}.items() if value} or None
     fetch_k = max(reranker.candidates, k) if reranker else k
     hits = vector_store.similarity_search_with_score(query, k=fetch_k, filter=search_filter)
     return rerank(reranker, query, hits, k)
