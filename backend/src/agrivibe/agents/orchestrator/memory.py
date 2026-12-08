@@ -36,6 +36,7 @@ class Finding(TypedDict):
 
     summary: str
     data: dict[str, Any]  # FieldSat's reply, or FieldOracle's found and citations; empty if it failed
+    sources: NotRequired[list[dict[str, Any]]]  # the passages the knowledge agent cites, with document and date
 
 
 def merge_findings(current: dict[str, Finding], update: dict[str, Finding]) -> dict[str, Finding]:

@@ -28,6 +28,9 @@ def client(vector_store):
     app.dependency_overrides.clear()
 
 
-def upload(client, filename, category):
+def upload(client, filename, category, **fields):
+    """Uploads a PDF from samples/. `fields` are the optional form fields: status and effective_from."""
     with open(SAMPLES / filename, "rb") as f:
-        return client.post("/documents", files={"file": (filename, f, "application/pdf")}, data={"category": category})
+        return client.post(
+            "/documents", files={"file": (filename, f, "application/pdf")}, data={"category": category, **fields}
+        )

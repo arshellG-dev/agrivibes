@@ -99,7 +99,8 @@ KNOWLEDGE_SCRIPT = {
 
 def plant(vector_store, text):
     vector_store.add_documents([Document(id="doc-1", page_content=text, metadata={
-        "source": "urea_leaflet.pdf", "page": 1, "category": "cultivation_guide", "chunk_id": 0})])
+        "source": "urea_leaflet.pdf", "page": 1, "category": "cultivation_guide", "chunk_id": 0,
+        "status": "current", "effective_from": "2026-01-01"})])
 
 
 def test_an_instruction_planted_in_a_passage_is_removed_and_logged(client, vector_store):

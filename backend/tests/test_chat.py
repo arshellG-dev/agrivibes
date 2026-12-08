@@ -1,4 +1,5 @@
 import asyncio
+from datetime import date
 
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -114,12 +115,13 @@ def test_knowledge_question_returns_fieldoracle_citations(client, vector_store):
     body = chat(client, "When do subsidy claims close?")
 
     assert body["tools_called"] == ["ask_knowledge_agent"]
-    assert body["findings"] == {
-        "knowledge": {
-            "summary": f"Claims close on 15 November 2026. [{first}]",
-            "data": {"found": True, "citations": [first]},
-        }
-    }
+    knowledge = body["findings"]["knowledge"]
+    assert knowledge["data"] == {"found": True, "citations": [first]}
+    assert knowledge["summary"].startswith(f"Claims close on 15 November 2026. [{first}] Sources: [{first}]")
+    (source,) = knowledge["sources"]
+    assert source["id"] == first
+    assert (source["status"], source["effective_from"]) == ("current", date.today().isoformat())
+    assert source["doc_id"] and first.startswith(source["doc_id"])
 
 
 def test_a_failing_specialist_does_not_end_the_chat(client, vector_store):
@@ -211,7 +213,11 @@ def test_a_new_message_clears_findings_but_keeps_requirements(client, vector_sto
     second = chat(client, "When is the first top dressing due?", thread_id=first["thread_id"])
 
     assert second["findings"] == {
-        "knowledge": {"summary": "The knowledge base does not cover this.", "data": {"found": False, "citations": []}}
+        "knowledge": {
+            "summary": "The knowledge base does not cover this.",
+            "data": {"found": False, "citations": []},
+            "sources": [],
+        }
     }
     assert second["requirements"] == REQUIREMENTS
 

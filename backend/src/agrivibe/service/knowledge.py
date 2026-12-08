@@ -1,5 +1,6 @@
 import hashlib
 import re
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
 from agrivibe.core.reranker import Reranker
-from agrivibe.db.vectorstore import Category, search_chunks
+from agrivibe.db.vectorstore import Category, Status, search_chunks, source_fields
 from agrivibe.models.knowledge import IndexResponse, SearchHit, SearchResponse
 
 
@@ -71,13 +72,25 @@ class KnowledgeService:
             chunk_size=chunk_size, chunk_overlap=chunk_overlap, add_start_index=True
         )
 
-    def index_pdf(self, filename: str, data: bytes, category: Category) -> IndexResponse:
+    def index_pdf(
+        self,
+        filename: str,
+        data: bytes,
+        category: Category,
+        status: Status = "current",
+        effective_from: date | None = None,
+    ) -> IndexResponse:
         """Splits a PDF into chunks, tags each one and upserts them.
+
+        The record ids come from the file's name and contents, so uploading the same PDF again overwrites its
+        records (no duplicates). That also means uploading it with another status or date updates them in place.
 
         Args:
             filename: The uploaded file's name, stored as each chunk's source.
             data: The PDF's bytes.
             category: The document class every chunk is tagged with.
+            status: current, or old when a newer document has replaced this one.
+            effective_from: The date the document took effect. Today when it is not given.
 
         Returns:
             The document id and how many pages and chunks were indexed.
@@ -86,7 +99,11 @@ class KnowledgeService:
             ValueError: If no page of the PDF has extractable text.
         """
         doc_id = make_doc_id(filename, data)
-        pages = read_pdf(data, {"doc_id": doc_id, "source": filename, "category": category})
+        effective = (effective_from or date.today()).isoformat()  # a string: Pinecone metadata has no date type
+        pages = read_pdf(
+            data,
+            {"doc_id": doc_id, "source": filename, "category": category, "status": status, "effective_from": effective},
+        )
         if not pages:
             raise ValueError("No text could be extracted. Is this a scanned PDF?")
 
@@ -96,9 +113,19 @@ class KnowledgeService:
             chunk.id = f"{doc_id}-{number}"
 
         self.vector_store.add_documents(chunks)
-        return IndexResponse(doc_id=doc_id, filename=filename, category=category, pages=len(pages), chunks=len(chunks))
+        return IndexResponse(
+            doc_id=doc_id, filename=filename, category=category, status=status, effective_from=effective,
+            pages=len(pages), chunks=len(chunks),
+        )
 
-    def search(self, query: str, k: int, category: Category | None = None, rerank: bool = True) -> SearchResponse:
+    def search(
+        self,
+        query: str,
+        k: int,
+        category: Category | None = None,
+        rerank: bool = True,
+        status: Status | None = "current",
+    ) -> SearchResponse:
         """Runs a vector search, then reranks the hits with the cross-encoder. No chat model is involved.
 
         Args:
@@ -106,21 +133,14 @@ class KnowledgeService:
             k: The number of hits to return.
             category: If set, only chunks tagged with this category are searched.
             rerank: If False, skips the cross-encoder and keeps the vector order.
+            status: current (the default), old, or None to search both.
 
         Returns:
             The hits with their metadata, similarity scores and rerank scores, best match first.
         """
         reranker = self.reranker if rerank else None
         hits = [
-            SearchHit(
-                id=doc.id or "",
-                source=doc.metadata["source"],
-                page=doc.metadata["page"],
-                category=doc.metadata["category"],
-                text=doc.page_content,
-                score=score,
-                rerank_score=doc.metadata.get("rerank_score"),
-            )
-            for doc, score in search_chunks(self.vector_store, query, k, category, reranker)
+            SearchHit(**source_fields(doc), score=score)
+            for doc, score in search_chunks(self.vector_store, query, k, category, reranker, status)
         ]
         return SearchResponse(hits=hits)
