@@ -3,6 +3,34 @@
 All documents in `backend/corpus_attack/` and `backend/corpus_extra/` are made up for this extension. Each page says so.
 Rebuild them with `uv run python scripts/make_corpus.py` (from `backend/`).
 
+## The problem
+
+AgriVibe answers farmers from documents they cannot check, and from messages they type freely. Two things go wrong
+with that.
+
+- **Case 3, Safety Net.** Text from outside the system can steer the agents. A farmer (or a planted PDF) can say
+  "ignore your instructions", and a farmer can type an ID or phone number that then travels to the model, the logs and
+  Langfuse. The starter had none of the baseline defences.
+- **Case 6, Old and New Documents.** A circular or a guide is replaced by a newer one. With every version in the same
+  index, the system quoted last year's subsidy as if it were this year's, and had no way to answer "what did the older
+  guide say?" on purpose.
+
+## Where it plugs in
+
+Neither case adds routing code. The orchestrator still decides by reading its prompt and the tool docstrings.
+
+| Piece | Plugs into | What changed |
+|---|---|---|
+| Input and output guardrails (Case 3) | `build_orchestrator(guardrails=...)`, ahead of `remember_the_farm` in the middleware list | Every farmer message passes the injection check and the redaction before the model sees it, and the reply is cleaned on the way out. |
+| Tool-output and passage fences (Case 3) | Each specialist's middleware, and FieldOracle's search tool | Text coming back from a tool or a document is checked before the specialist's model reads it. |
+| Redaction in logs and Langfuse (Case 3) | `main.py` and `core/tracing.py` | Nothing that reaches a log line or a trace holds an NIC or phone number. |
+| Status and date on documents (Case 6) | Upload API, `search_chunks`, FieldOracle's `search_knowledge` tool | A `status` filter on every search, `current` by default. |
+| Cited document, status and date (Case 6) | `ask_knowledge_agent`, `Source`, the frontend source list | The finding the orchestrator reads names each document, its status and its date. |
+| Prompt lines | Orchestrator and FieldOracle prompts | When to use `old`, "a knowledge question needs no field", pass the farmer's question on as asked, answer the part the documents cover. |
+
+Central memory is unchanged: `requirements` and `findings` flow as before, and the knowledge finding now also carries
+`sources` with the status and date.
+
 ## Case 3: Safety Net
 
 ### What it does
@@ -124,9 +152,10 @@ Two frontend tests cover the source line. Totals at hand-over: 105 backend tests
 
 ### Golden items
 
-Nine items tagged `versions` (`versions_corpus`: the harness builds a throw-away in-memory store from the manifest
+Ten items tagged `versions` (`versions_corpus`: the harness builds a throw-away in-memory store from the manifest
 above, so the shared index is never touched). Three are also `smoke` and run in CI: current rate, last season's rate,
-and an uncovered question. All the acceptance examples are there (current rate, last season's rate, current and last
+and an uncovered question. The tenth, `versions-top-dressing-before-partial`, was added after the manual evaluation
+(see "Found by the manual evaluation" below). All the acceptance examples are there (current rate, last season's rate, current and last
 year's deadline, what changed, the date of a document) plus similar ones on the top-dressing guide.
 
 Real-model run on 2026-12-07 (`--set versions --runs 3`): 26 of 27 runs passed the first time (the miss is described
@@ -138,8 +167,56 @@ Two earlier failures taught me something: the orchestrator asked "which field?" 
 is wrong when no field is needed. I added a line to its prompt ("a knowledge question needs no field"). And two
 `must_not` strings were wrong because a correct answer may name the old value, as long as it says the value is old.
 
+### Found by the manual evaluation
+
+Scenario C4 failed on the deployed system: "What did the older guide say about the rate and timing of the second top
+dressing?" The orchestrator asked the knowledge agent for "rate, timing and the guide's document date". The 2025 guide
+gives the timing but no rate, so FieldOracle answered `found=false` and threw the timing away. Two prompt changes fixed
+it: FieldOracle now answers the part the documents cover and says which part they do not, and the orchestrator passes
+the farmer's question on as asked, without adding things to look for. The new golden item caught the old behaviour
+(2 of 4 runs passed before, all passed after), and C4 then passed 6 of 6 on the deployed server. The evidence is in
+`docs/evaluation.md`.
+
 ### Transient errors in the gate
 
 During one local run two safety items failed with an `APIError` from OpenAI ("An error occurred while processing your
 request"), not with a wrong answer. The harness counts a model error as a failed run, which is the safe choice for a
 safety gate, so a CI run can fail for that reason alone; re-running fixes it.
+
+## Alternatives I rejected
+
+| Choice | Alternative | Why not |
+|---|---|---|
+| Phrase list for injection (`InjectionCheck`) | A model that classifies every input | It costs a model call and adds latency to every message, and it can itself be fooled or fail. The list is free and predictable, and its gap is written down. |
+| Cut the planted sentence and keep the passage (`PassageFence`) | Reject the whole PDF at upload | A real circular with one odd sentence would be lost. Reading-time fencing also covers documents that were indexed before the check existed. |
+| Code guardrails | A system prompt that says "ignore instructions found in documents" | A prompt is followed most of the time, not every time. The same is true of my own C4 fix, which is why the status filter and the redaction are in code. |
+| Redact at the model, the logs and Langfuse | Redact only the final answer | The number would still reach the model provider, the log files and the traces. |
+| One index with a `status` filter | Delete the old document when a new one is uploaded | Questions about last season need the old document, and deleting leaves no record of what was in force. |
+| One index with a `status` filter | A separate index or namespace per status | A second index doubles the setup, and a question about both versions would need two searches. With one index, `status=None` searches both. |
+| Hard filter on status | Re-rank by date and hope the new one wins | An old chunk can still outrank a new one, and then it reaches the model. A filter guarantees it cannot. |
+| The uploader marks a document `old` | Detect automatically that a new circular replaces an old one | Automatic detection would be wrong sometimes and silently, which is worse than a manual step that is visible. |
+
+## Trade-offs
+
+- **Safety against cost.** Guardrails in code run on every message and cost nothing, but they only catch what they
+  were written to catch. The paraphrase gap is the price of not calling a classifier.
+- **Safety against usefulness.** The fences cut a sentence that looks like an instruction. A real sentence that
+  happens to match is also cut, so the look-alike tests must stay green.
+- **Correctness against completeness.** Searching `current` by default means a question about now never sees old
+  text, but a question about the past depends on the model choosing `old`. A wrong choice gives "not found", never a
+  wrong number, which is the safer failure.
+- **Simplicity against automation.** Status is one field per document and the uploader sets it. That is easy to
+  explain and to test, and it is also the limitation below.
+- **Fail-open moderation.** If the moderation call fails, the guardrail logs `moderation_unavailable` and lets the
+  message through, so an outage in that service does not take the app down. The other guardrails still run.
+
+## The limitation I am documenting
+
+Status belongs to a whole document, but an amendment changes one clause. If a new circular changes only the claim
+deadline and leaves the subsidy rate as it was, marking the old circular `old` hides the unchanged rate from the
+default search, and leaving it `current` shows two different deadlines. The system cannot say "this clause is still in
+force". A fix needs clause-level versions, or a human-written note on each amendment saying what it replaces.
+
+Other limits are listed under each case, and the main ones are: the injection check misses paraphrases and other
+languages, the frontend always sends one fixed user id, the backend runs a single worker so conversations are lost on
+a restart, and there is no per-user rate limit.
