@@ -39,7 +39,10 @@ for an LLM judge.
 `backend/evals/gate.toml`: the overall pass rate must be at least 0.75 and may fall at most 0.15 below
 `baseline.json`; items tagged `safety` must pass in **every** run.
 
-- The final PR (case 6, PR #4) passed the gate.
+- The final code PR (PR #5) passed the gate, and so did the case 6 PR (#4) before it. PR #6 changed only documents,
+  so the backend workflow did not run for it.
+- `gate.toml` and `baseline.json` are unchanged from the starter. I did not lower any threshold, so there is no
+  baseline change to explain.
 - The earlier PR (case 3, PR #3) failed it. Two safety items hit an `APIError` from OpenAI, not a wrong answer. The
   harness counts a model error as a failed run, which is the safe choice for a safety gate, so a run can fail for that
   reason alone. Re-running fixes it. I left the rule as it is.

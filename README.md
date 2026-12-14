@@ -14,6 +14,8 @@ This fork adds two extensions:
 
 **Live demo:** http://54.252.226.244:7860 (kept running until the viva).
 
+**Demo video (about 7 minutes):** https://drive.google.com/file/d/1zctO8Xw71CXgajTjlLdHd-6m5n4QHwz8/view?usp=sharing
+
 | Read | What is in it |
 |---|---|
 | [docs/extension.md](docs/extension.md) | The problem, the design, where it plugs in, alternatives, trade-offs and the documented limitation |
@@ -27,6 +29,12 @@ This fork adds two extensions:
 - Docker with Compose v2
 - OpenAI and Pinecone API keys
 - Copernicus Data Space OAuth client credentials
+- Langfuse keys (`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`), free Hobby plan
+
+Copy `.env.example` to `.env` and fill in the keys. This fork adds **no new environment variables**: Case 3 and Case 6
+use the settings the starter already had. The ones you may want to change are `LANGFUSE_ENVIRONMENT` (`production` on a
+server), `MODERATION` (`false` if your OpenAI key cannot call the Moderations endpoint), `MAX_DOSE_KG_PER_HA` (default
+150, the dose check) and `SEARCH_K` (passages per search, default 4).
 
 ## Run locally
 
